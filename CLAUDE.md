@@ -45,7 +45,7 @@ With Tempo Select = Per Snapshot, recalling a snapshot loads its stored tempo fi
 ## To verify on real gear (status)
 - [x] Helix shows up over USB MIDI on the S22+ (connects straight away).
 - [x] CC69 changes snapshot and the Helix stays in stomp view.
-- [ ] CC2 moves the EXP2 delay mix — **didn't work** in the first home test (preset has 2–3 delay blocks). Owner is fine saving the delay mix per snapshot instead and leaving Delay start % empty. Cause not yet investigated.
+- [ ] CC2 moves the EXP2 delay mix — **didn't work** in the first home test (preset has 2–3 delay blocks). Owner is fine saving the delay mix per snapshot instead and leaving Delay start % empty. Likely cause/fix to try: Helix Global Settings → EXP Pedals → EXP 2 Position = Per Snapshot (otherwise the physical pedal position overrides snapshot values).
 - [ ] CC64 taps land on the right BPM (check the Helix tempo display) with Tempo Select = Per Snapshot.
 - [x] Wing found automatically at church (10.6.6.20); faders working (v1.5, after fixing a Wi-Fi/reconnect loop that made them flicker).
 - [ ] Names and colours come through (check `$name` vs `name`, and that colour replies parse); aux sends to buses work.
@@ -55,6 +55,9 @@ With Tempo Select = Per Snapshot, recalling a snapshot loads its stored tempo fi
 - **No preset save from the app:** the Helix has no MIDI command to save. Only HX Edit's undocumented USB protocol can (TonePush reverse-engineered it, HX Stomp only, can lock the unit up). Not for a live rig.
 - **On-screen keyboard:** the Helix's USB makes Android think a physical keyboard is attached. On the owner's S22+ the "Show on-screen keyboard" setting wasn't enough; Samsung's floating menu → "On Screen Keyboard" works.
 - **Battery:** the phone powers the USB link and the screen is always on. Charging while connected needs a USB-C hub with PD passthrough (untested).
+
+## Parked
+- **Block/parameter editing + save from the app:** wanted (stereo delay mix per snapshot means bending down to edit L and R). Only route is the private HX Edit USB protocol; TonePush (MIT) does edit/toggle/save on HX Stomp FW 3.80 but is untested on Helix Floor and can lock the unit up. Helrig does it but is closed/paid. If resumed: read-only first, rehearsal-only.
 
 ## Working agreements
 - Ask before anything that changes live behaviour.
