@@ -43,7 +43,7 @@
   footer.hidden { display: none; }
 
   /* ---------- song list */
-  main { flex: 1; overflow-y: auto; padding: 10px 10px 4px; -webkit-overflow-scrolling: touch; }
+  main { position: relative; flex: 1; overflow-y: auto; padding: 10px 10px 4px; -webkit-overflow-scrolling: touch; }
   .empty { color: var(--dim); text-align: center; padding: 48px 20px; font-size: 16px; line-height: 1.5; }
   .song { display: flex; align-items: stretch; background: var(--panel); border: 2px solid var(--line);
     border-radius: 14px; margin-bottom: 8px; min-height: 76px; overflow: hidden; }
@@ -64,13 +64,25 @@
   /* edit mode */
   .erow { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; margin-bottom: 8px; padding: 8px; }
   .erow .top { display: flex; gap: 6px; align-items: center; }
-  .erow .bottom { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; margin-top: 6px; padding-left: 92px; }
+  .erow .bottom { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; margin-top: 6px; padding-left: 64px; }
+  .erow { transition: transform .15s; }
+  .erow.dragging { transition: none; position: relative; z-index: 5; border-color: var(--green);
+    box-shadow: 0 8px 24px #000000A0; }
+  .grip { width: 34px; height: 44px; flex: none; display: grid; place-items: center; color: var(--dim);
+    touch-action: none; cursor: grab; border-radius: 8px; }
+  .erow.dragging .grip { color: var(--green); }
+  .tbox { position: relative; flex: 1; min-width: 0; }
+  .tbox input { padding-right: 40px; }
+  .clr { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 32px; height: 32px;
+    border-radius: 50%; background: var(--panel2); color: var(--dim); font-size: 14px; font-weight: 700;
+    display: none; place-items: center; }
+  .tbox.has .clr { display: grid; }
   .erow label { font-size: 11px; color: var(--dim); display: block; margin-bottom: 2px; }
   .ebtn { width: 40px; height: 40px; border-radius: 8px; background: var(--panel2); border: 1px solid var(--line);
     font-size: 16px; flex: none; }
   .ebtn:disabled { opacity: .3; }
   .ebtn.del { color: var(--red); }
-  .enum { width: 24px; text-align: center; font-weight: 800; color: var(--dim); flex: none; }
+  .enum { width: 20px; text-align: center; font-weight: 800; color: var(--dim); flex: none; }
   .addrow { display: flex; gap: 8px; margin: 4px 0 12px; }
   .wide { flex: 1; padding: 14px; border-radius: 12px; background: var(--panel2); border: 1px dashed var(--line);
     font-weight: 700; font-size: 15px; }
@@ -326,11 +338,11 @@ function renderEdit(el) {
   let html = songs.map((s, i) =>
     '<div class="erow" data-i="' + i + '">' +
       '<div class="top">' +
-        '<button class="ebtn" data-up="' + i + '"' + (i === 0 ? " disabled" : "") + ' aria-label="Move up">▲</button>' +
-        '<button class="ebtn" data-down="' + i + '"' + (i === songs.length - 1 ? " disabled" : "") + ' aria-label="Move down">▼</button>' +
+        '<span class="grip" aria-label="Drag to reorder"><svg width="18" height="22" viewBox="0 0 18 22" fill="currentColor"><circle cx="6" cy="5" r="2"/><circle cx="12" cy="5" r="2"/><circle cx="6" cy="11" r="2"/><circle cx="12" cy="11" r="2"/><circle cx="6" cy="17" r="2"/><circle cx="12" cy="17" r="2"/></svg></span>' +
         '<span class="enum">' + (i + 1) + "</span>" +
-        '<input data-f="title" value="' + esc(s.title) + '" placeholder="Song title" autocomplete="off">' +
-        '<button class="ebtn del" data-del="' + i + '" aria-label="Remove">✕</button>' +
+        '<div class="tbox' + (s.title ? " has" : "") + '"><input data-f="title" value="' + esc(s.title) + '" placeholder="Song title" autocomplete="off">' +
+        '<button class="clr" data-clr="' + i + '" aria-label="Clear title">✕</button></div>' +
+        '<button class="ebtn del" data-del="' + i + '" aria-label="Remove song"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 10v7M14 10v7"/></svg></button>' +
       "</div>" +
       '<div class="bottom">' +
         '<div><label>Key</label><input data-f="key" value="' + esc(s.key) + '" placeholder="G" autocomplete="off"></div>' +
@@ -380,15 +392,65 @@ $("list").addEventListener("input", (e) => {
   if (!f) return;
   const i = +e.target.closest(".erow").dataset.i;
   songs[i][f] = e.target.value;
+  if (f === "title") e.target.parentNode.classList.toggle("has", !!e.target.value);
   saveSongs();
 });
+
+// The ✕ inside the title box: empty it in one tap and keep the keyboard open for the new title.
+$("list").addEventListener("pointerdown", (e) => { if (e.target.closest(".clr")) e.preventDefault(); });
+
+// ---- Drag a song by its grip to reorder
+let drag = null;
+function contentY(e) { const m = $("list"); return e.clientY - m.getBoundingClientRect().top + m.scrollTop; }
+$("list").addEventListener("pointerdown", (e) => {
+  const g = e.target.closest(".grip");
+  if (!g || !editing) return;
+  e.preventDefault();
+  const row = g.closest(".erow");
+  const rows = [...$("list").querySelectorAll(".erow")];
+  drag = { row, rows, from: rows.indexOf(row), to: rows.indexOf(row), startY: contentY(e), step: row.offsetHeight + 8 };
+  g.setPointerCapture(e.pointerId);
+  row.classList.add("dragging");
+});
+$("list").addEventListener("pointermove", (e) => {
+  if (!drag) return;
+  const m = $("list"), r = m.getBoundingClientRect();
+  if (e.clientY < r.top + 50) m.scrollTop -= 10;          // scroll the list when dragging near its edges
+  else if (e.clientY > r.bottom - 50) m.scrollTop += 10;
+  const dy = contentY(e) - drag.startY;
+  drag.row.style.transform = "translateY(" + dy + "px)";
+  const centre = drag.row.offsetTop + drag.row.offsetHeight / 2 + dy;
+  let to = 0;
+  drag.rows.forEach((x, i) => { if (i !== drag.from && centre > x.offsetTop + x.offsetHeight / 2) to++; });
+  drag.to = to;
+  drag.rows.forEach((x, i) => {
+    if (i === drag.from) return;
+    let shift = 0;
+    if (drag.from < to && i > drag.from && i <= to) shift = -drag.step;
+    if (drag.from > to && i >= to && i < drag.from) shift = drag.step;
+    x.style.transform = shift ? "translateY(" + shift + "px)" : "";
+  });
+});
+function endDrag() {
+  if (!drag) return;
+  const { from, to } = drag;
+  drag = null;
+  if (to !== from) { const [s] = songs.splice(from, 1); songs.splice(to, 0, s); saveSongs(); }
+  renderList();
+}
+$("list").addEventListener("pointerup", endDrag);
+$("list").addEventListener("pointercancel", endDrag);
 
 $("list").addEventListener("click", (e) => {
   const b = e.target.closest("button");
   if (!b) return;
   if (b.dataset.set != null) return pressSet(+b.dataset.set);
-  if (b.dataset.up != null) { const i = +b.dataset.up; [songs[i - 1], songs[i]] = [songs[i], songs[i - 1]]; saveSongs(); renderList(); return; }
-  if (b.dataset.down != null) { const i = +b.dataset.down; [songs[i + 1], songs[i]] = [songs[i], songs[i + 1]]; saveSongs(); renderList(); return; }
+  if (b.dataset.clr != null) {
+    const i = +b.dataset.clr, input = b.parentNode.querySelector("input");
+    songs[i].title = ""; input.value = ""; b.parentNode.classList.remove("has"); saveSongs();
+    input.focus();
+    return;
+  }
   if (b.dataset.del != null) {
     const i = +b.dataset.del;
     const s = songs[i];
