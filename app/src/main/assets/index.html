@@ -157,6 +157,22 @@
   .field > span small { display: block; color: var(--dim); font-size: 12px; margin-top: 2px; }
   .field input { width: 92px; text-align: center; }
   .field input.ip { width: 160px; }
+  .field.col { flex-direction: column; align-items: stretch; gap: 6px; }
+  .field.col input { width: 100%; text-align: left; }
+
+  /* ---------- song suggestions under the title box */
+  .sugg { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 8; background: var(--panel2);
+    border: 1px solid var(--green); border-radius: 10px; overflow: hidden; box-shadow: 0 10px 28px #000000B0; }
+  .sg { display: flex; flex-direction: column; align-items: stretch; gap: 4px; width: 100%; padding: 9px 10px; text-align: left;
+    border-bottom: 1px solid var(--line); }
+  .sg .sm { display: flex; align-items: center; gap: 12px; }
+  .sg:last-child { border-bottom: 0; }
+  .sg:active { background: var(--green-dark); }
+  .sg .st { font-size: 15px; font-weight: 600; line-height: 1.25; }
+  .sg .sk { color: var(--amber); font-weight: 800; font-size: 15px; flex: none; }
+  .sg .sb { color: var(--dim); font-size: 13px; flex: none; }
+  .sg .alt { flex: none; font-size: 12px; font-weight: 700; color: var(--amber); border: 1px solid var(--amber);
+    border-radius: 6px; padding: 4px 8px; margin-left: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .toggle { width: 52px; height: 30px; border-radius: 999px; background: var(--line); position: relative; flex: none; }
   .toggle::after { content: ""; position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%;
     background: var(--text); transition: left .15s; }
@@ -225,6 +241,20 @@
     <p class="note">Tap the ⚙ next to the top or middle fader to choose its channel. Tap the ⚙ next to the bottom
       fader to work on another in-ear mix (the drummer's, say), then tap <b>↩ My mix</b> to come back.</p>
     <div class="rowbtns"><button id="btnWingRetry">Search for the Wing again</button></div>
+
+    <h2>Song database</h2>
+    <p class="note">Suggests songs as you type a title and fills in the key and BPM. Read-only: the app never changes
+      the database. The song list is kept on the phone, so suggestions still work without internet.</p>
+    <div class="field col"><span>Supabase URL<small>Project Settings → API → Project URL</small></span>
+      <input id="setSbUrl" placeholder="https://xxxx.supabase.co" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
+    <div class="field col"><span>Anon / publishable key<small>Project Settings → API</small></span>
+      <input id="setSbKey" placeholder="eyJ… or sb_publishable_…" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
+    <div class="field col"><span>Login email <small>Only if the songs table needs a login to read</small></span>
+      <input id="setSbEmail" type="email" placeholder="(optional)" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
+    <div class="field col"><span>Login password<small>Stored on this phone only</small></span>
+      <input id="setSbPass" type="password" placeholder="(optional)" autocomplete="off"></div>
+    <div class="status" id="sbStatus">–</div>
+    <div class="rowbtns"><button id="btnSbLoad">Download song list now</button></div>
 
     <h2>Log</h2>
     <div class="log" id="log"></div>
@@ -392,7 +422,7 @@ $("list").addEventListener("input", (e) => {
   if (!f) return;
   const i = +e.target.closest(".erow").dataset.i;
   songs[i][f] = e.target.value;
-  if (f === "title") e.target.parentNode.classList.toggle("has", !!e.target.value);
+  if (f === "title") { e.target.parentNode.classList.toggle("has", !!e.target.value); showSugg(i, e.target); }
   saveSongs();
 });
 
@@ -447,7 +477,7 @@ $("list").addEventListener("click", (e) => {
   if (b.dataset.set != null) return pressSet(+b.dataset.set);
   if (b.dataset.clr != null) {
     const i = +b.dataset.clr, input = b.parentNode.querySelector("input");
-    songs[i].title = ""; input.value = ""; b.parentNode.classList.remove("has"); saveSongs();
+    songs[i].title = ""; input.value = ""; b.parentNode.classList.remove("has"); saveSongs(); hideSugg();
     input.focus();
     return;
   }
@@ -1012,6 +1042,11 @@ function openSettings() {
   $("setWingAuto").classList.toggle("on", settings.wingAuto);
   $("setSendTaps").classList.toggle("on", settings.sendTaps);
   $("version").textContent = "Helix Remote " + (DEMO ? "(browser demo)" : N.version());
+  $("setSbUrl").value = settings.sbUrl || "";
+  $("setSbKey").value = settings.sbKey || "";
+  $("setSbEmail").value = settings.sbEmail || "";
+  $("setSbPass").value = settings.sbPass || "";
+  renderSongDb();
   renderHelix(); renderWing(); renderLog();
   $("sheet").classList.add("open");
 }
@@ -1027,6 +1062,7 @@ function closeSettings() {
   settings.bus = intIn("setBus", 1, 16, 13);
   settings.wingIp = $("setWingIp").value.trim();
   saveSettings();
+  readSbFields();
   $("sheet").classList.remove("open");
   const after = JSON.stringify([settings.bus, settings.wingAuto, settings.wingIp]);
   if (settings.bus !== oldBus) targetBus = settings.bus;
@@ -1079,6 +1115,147 @@ function demoWing(u8) {
 }
 
 // =====================================================================================
+//  SONG DATABASE (read-only): suggestions while typing a title
+//  Reads the Supabase "songs" table: title, subtitle (= key), alternative (other key), bpm. Active songs only.
+//  The list is kept on the phone and refreshed when the app opens (at most every 6 hours) or on request.
+// =====================================================================================
+let songDb = load("hr.songdb", { at: 0, rows: [] });     // rows: [{t, k, a, b, n}]  n = title for matching
+let sbBusy = false;
+
+function plain(s) {   // lower case, no accents, single spaces: "Grande é o Senhor" -> "grande e o senhor"
+  return String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+function readSbFields() {
+  settings.sbUrl = $("setSbUrl").value.trim().replace(/\/+$/, "");
+  settings.sbKey = $("setSbKey").value.trim();
+  settings.sbEmail = $("setSbEmail").value.trim();
+  settings.sbPass = $("setSbPass").value;
+  saveSettings();
+}
+function renderSongDb(msg) {
+  let st;
+  if (msg) st = msg;
+  else if (songDb.rows.length) st = songDb.rows.length + " songs on this phone, downloaded " + new Date(songDb.at).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) + ".";
+  else st = settings.sbUrl ? "No songs downloaded yet." : "Not set up.";
+  $("sbStatus").textContent = st;
+}
+
+async function downloadSongDb(manual) {
+  if (sbBusy || !settings.sbUrl || !settings.sbKey) {
+    if (manual && !sbBusy) renderSongDb("Fill in the Supabase URL and key first.");
+    return;
+  }
+  sbBusy = true;
+  if (manual) renderSongDb("Downloading…");
+  try {
+    const headers = { apikey: settings.sbKey };
+    if (settings.sbEmail && settings.sbPass) {
+      const r = await fetch(settings.sbUrl + "/auth/v1/token?grant_type=password", {
+        method: "POST", headers: { apikey: settings.sbKey, "Content-Type": "application/json" },
+        body: JSON.stringify({ email: settings.sbEmail, password: settings.sbPass }),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error("login failed (" + (j.error_description || j.msg || j.message || r.status) + ")");
+      headers.Authorization = "Bearer " + j.access_token;
+    }
+    const rows = [];
+    for (let from = 0; from < 20000; from += 1000) {
+      const r = await fetch(settings.sbUrl + "/rest/v1/songs?select=title,subtitle,alternative,bpm" +
+        "&is_active=not.is.false&order=title.asc&limit=1000&offset=" + from, { headers });
+      if (!r.ok) {
+        const j = await r.json().catch(() => ({}));
+        throw new Error((j.message || j.msg || "error") + " (" + r.status + ")");
+      }
+      const part = await r.json();
+      for (const s of part) {
+        if (!s.title) continue;
+        const b = parseFloat(s.bpm);
+        rows.push({ t: String(s.title).trim(), k: String(s.subtitle || "").trim(), a: String(s.alternative || "").trim(),
+                    b: b > 0 ? String(Math.round(b * 10) / 10) : "", n: plain(s.title) });
+      }
+      if (part.length < 1000) break;
+    }
+    if (!rows.length) {
+      renderSongDb("Connected, but no songs could be read. The table probably only allows logged-in reads: add the login email and password.");
+      log("Song database: 0 rows readable");
+      return;
+    }
+    songDb = { at: Date.now(), rows };
+    save("hr.songdb", songDb);
+    log("Song database: " + rows.length + " songs downloaded");
+    renderSongDb();
+  } catch (e) {
+    log("Song database: " + e.message);
+    renderSongDb((songDb.rows.length ? "Couldn't update (" : "Couldn't download (") + e.message + ")." +
+      (songDb.rows.length ? " Using the " + songDb.rows.length + " songs already on this phone." : ""));
+  } finally {
+    sbBusy = false;
+  }
+}
+$("btnSbLoad").onclick = () => { readSbFields(); downloadSongDb(true); };
+
+/** Best matches for what's typed: titles starting with it first, then titles containing every word. */
+function findSongs(text) {
+  const q = plain(text);
+  if (q.length < 2 || !songDb.rows.length) return [];
+  const words = q.split(" ");
+  const starts = [], has = [];
+  for (const r of songDb.rows) {
+    if (r.n.startsWith(q)) starts.push(r);
+    else if (words.every((w) => r.n.includes(w))) has.push(r);
+    if (starts.length >= 6) break;
+  }
+  return starts.concat(has).slice(0, 6);
+}
+
+let suggFor = -1, suggRows = [];
+function hideSugg() {
+  suggFor = -1; suggRows = [];
+  const old = $("list").querySelector(".sugg");
+  if (old) old.remove();
+}
+function showSugg(i, input) {
+  const rows = findSongs(input.value);
+  const box = input.parentNode;
+  hideSugg();
+  if (!rows.length || (rows.length === 1 && rows[0].t === input.value.trim())) return;
+  suggFor = i; suggRows = rows;
+  const d = document.createElement("div");
+  d.className = "sugg";
+  d.innerHTML = rows.map((r, j) =>
+    '<button class="sg" data-sg="' + j + '"><span class="st">' + esc(r.t) + '</span><span class="sm">' +
+    '<span class="sk">' + (r.k ? esc(r.k) : "no key") + "</span>" +
+    '<span class="sb">' + (r.b ? esc(r.b) + " BPM" : "no BPM") + "</span>" +
+    (r.a ? '<span class="alt" data-alt="' + j + '">Alt: ' + esc(r.a) + "</span>" : "") + "</span></button>").join("");
+  box.appendChild(d);
+}
+/** Fill a song row from a database entry. useAlt: take the key from "alternative", e.g. "E (Jonatas)" -> "E". */
+function pickSong(i, r, useAlt) {
+  const s = songs[i];
+  s.title = r.t;
+  s.key = useAlt ? r.a.split("(")[0].trim() || r.a : r.k;
+  s.bpm = r.b;
+  saveSongs();
+  hideSugg();
+  renderList();
+  log('Filled "' + r.t + '" from the song database' + (useAlt ? " (alternative key)" : ""));
+}
+// keep the keyboard open while tapping a suggestion
+$("list").addEventListener("pointerdown", (e) => { if (e.target.closest(".sugg")) e.preventDefault(); });
+$("list").addEventListener("click", (e) => {
+  const sg = e.target.closest(".sg");
+  if (!sg || suggFor < 0) return;
+  e.stopPropagation();
+  const alt = e.target.closest("[data-alt]");
+  pickSong(suggFor, suggRows[+sg.dataset.sg], !!alt);
+}, true);
+$("list").addEventListener("focusout", (e) => {
+  if (e.target.dataset && e.target.dataset.f === "title") setTimeout(() => {
+    if (!document.activeElement || document.activeElement.dataset.f !== "title") hideSugg();
+  }, 150);
+});
+
+// =====================================================================================
 //  START
 // =====================================================================================
 renderList();
@@ -1091,6 +1268,7 @@ if (DEMO) {
 }
 restartWing();
 tryHelix();
+if (Date.now() - songDb.at > 6 * 3600 * 1000) setTimeout(() => downloadSongDb(false), 3000);
 </script>
 </body>
 </html>
