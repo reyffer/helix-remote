@@ -1158,13 +1158,17 @@ async function downloadSongDb(manual) {
       if (!r.ok) throw new Error("login failed (" + (j.error_description || j.msg || j.message || r.status) + ")");
       headers.Authorization = "Bearer " + j.access_token;
     }
-    // Read one row first to learn the real column names (e.g. the alternative-key column's exact name).
-    const r0 = await fetch(settings.sbUrl + "/rest/v1/songs?select=*&limit=1", { headers });
-    if (!r0.ok) {
+    // Read from the read-only view "helix_song_keys" if it exists (title, key, alternative, BPM only),
+    // otherwise from the "songs" table. One row first, to learn the real column names.
+    let source = "", first;
+    for (const name of ["helix_song_keys", "songs"]) {
+      const r0 = await fetch(settings.sbUrl + "/rest/v1/" + name + "?select=*&limit=1", { headers });
       const j = await r0.json().catch(() => ({}));
-      throw new Error((j.message || j.msg || "error") + " (" + r0.status + ")");
+      if (r0.ok) { source = name; first = j[0]; break; }
+      if (name === "songs" || (r0.status !== 404 && !/could not find|does not exist/i.test(j.message || ""))) {
+        throw new Error((j.message || j.msg || "error") + " (" + r0.status + ")");
+      }
     }
-    const first = (await r0.json())[0];
     if (!first) {
       renderSongDb("Connected, but no songs could be read. The table probably only allows logged-in reads: add the login email and password.");
       log("Song database: 0 rows readable");
@@ -1173,12 +1177,12 @@ async function downloadSongDb(manual) {
     const cols = Object.keys(first);
     const altCol = cols.find((c) => /^alt/i.test(c)) || "";
     const want = ["title", "subtitle", altCol, "bpm"].filter((c) => c && cols.includes(c));
-    log("Song database columns: " + cols.join(", ") + " → using " + want.join(", "));
+    log("Song database: reading " + source + " (" + cols.join(", ") + ") → using " + want.join(", "));
     const active = cols.includes("is_active") ? "&is_active=not.is.false" : "";
 
     const rows = [];
     for (let from = 0; from < 20000; from += 1000) {
-      const r = await fetch(settings.sbUrl + "/rest/v1/songs?select=" + want.join(",") +
+      const r = await fetch(settings.sbUrl + "/rest/v1/" + source + "?select=" + want.join(",") +
         active + "&order=title.asc&limit=1000&offset=" + from, { headers });
       if (!r.ok) {
         const j = await r.json().catch(() => ({}));
