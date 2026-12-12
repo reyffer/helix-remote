@@ -1158,10 +1158,28 @@ async function downloadSongDb(manual) {
       if (!r.ok) throw new Error("login failed (" + (j.error_description || j.msg || j.message || r.status) + ")");
       headers.Authorization = "Bearer " + j.access_token;
     }
+    // Read one row first to learn the real column names (e.g. the alternative-key column's exact name).
+    const r0 = await fetch(settings.sbUrl + "/rest/v1/songs?select=*&limit=1", { headers });
+    if (!r0.ok) {
+      const j = await r0.json().catch(() => ({}));
+      throw new Error((j.message || j.msg || "error") + " (" + r0.status + ")");
+    }
+    const first = (await r0.json())[0];
+    if (!first) {
+      renderSongDb("Connected, but no songs could be read. The table probably only allows logged-in reads: add the login email and password.");
+      log("Song database: 0 rows readable");
+      return;
+    }
+    const cols = Object.keys(first);
+    const altCol = cols.find((c) => /^alt/i.test(c)) || "";
+    const want = ["title", "subtitle", altCol, "bpm"].filter((c) => c && cols.includes(c));
+    log("Song database columns: " + cols.join(", ") + " → using " + want.join(", "));
+    const active = cols.includes("is_active") ? "&is_active=not.is.false" : "";
+
     const rows = [];
     for (let from = 0; from < 20000; from += 1000) {
-      const r = await fetch(settings.sbUrl + "/rest/v1/songs?select=title,subtitle,alternative,bpm" +
-        "&is_active=not.is.false&order=title.asc&limit=1000&offset=" + from, { headers });
+      const r = await fetch(settings.sbUrl + "/rest/v1/songs?select=" + want.join(",") +
+        active + "&order=title.asc&limit=1000&offset=" + from, { headers });
       if (!r.ok) {
         const j = await r.json().catch(() => ({}));
         throw new Error((j.message || j.msg || "error") + " (" + r.status + ")");
@@ -1170,7 +1188,7 @@ async function downloadSongDb(manual) {
       for (const s of part) {
         if (!s.title) continue;
         const b = parseFloat(s.bpm);
-        rows.push({ t: String(s.title).trim(), k: String(s.subtitle || "").trim(), a: String(s.alternative || "").trim(),
+        rows.push({ t: String(s.title).trim(), k: String(s.subtitle || "").trim(), a: String((altCol && s[altCol]) || "").trim(),
                     b: b > 0 ? String(Math.round(b * 10) / 10) : "", n: plain(s.title) });
       }
       if (part.length < 1000) break;
